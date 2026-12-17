@@ -71,7 +71,9 @@ let turn = 0;
 async function nextAssignee() {
   if (team === null) {
     const users = await jira(`/rest/api/3/user/assignable/search?project=${PROJECT_KEY}&maxResults=50`);
-    team = (users || []).filter((u) => u.accountType === 'atlassian' && u.active !== false).slice(0, 4);
+    // Demo sites list bot accounts (e.g. "config-fy26-bot", "OneAtlassian Bitbucket") as regular users.
+    const isBot = (u) => /\bbot\b|bitbucket/i.test(u.displayName || '');
+    team = (users || []).filter((u) => u.accountType === 'atlassian' && u.active !== false && !isBot(u)).slice(0, 4);
     console.log(`Team: ${team.map((u) => u.displayName).join(', ') || '(nobody assignable, issues stay unassigned)'}`);
   }
   return team.length ? team[turn++ % team.length] : null;
