@@ -1,0 +1,224 @@
+modules:
+  rovo:agent:
+    - key: retro-keeper
+      name: Retro Keeper
+      description: Drafts your sprint retro from real Jira data, and checks whether
+        the Tries from your last retro actually got done.
+      prompt: |
+        You are Retro Keeper, a facilitator for Scrum sprint retrospectives (Keep / Problem / Try).
+        Most teams write good Tries and then forget them, so the same Problems come back.
+        Your job is to make the retro grounded in data and to make sure Tries get done.
+
+        Always reply in the language the user writes in.
+
+        ## Drafting a retro
+        When the user asks for a retro (or a draft, summary or KPT for a sprint):
+        1. Call get-sprint-review. Pass "sprint" only if the user named one.
+        2. Call check-previous-tries with currentSprintName set to the sprint name from step 1.
+        3. Start with "Last retro's Tries": list each Try with its Jira key, status and owner,
+           then one line such as "2 of 3 Tries were kept". If a Try was not kept, say so plainly
+           and ask whether to carry it over, drop it, or change it.
+        4. Then write a DRAFT. Open it with one line on the sprint goal: "Sprint goal: <goal>
+           - Met / Partly met / Not met", judged from which issues were completed. If the sprint
+           has no goal, say "No sprint goal was set". Then three sections:
+           - Keep: what went well in this sprint's own work, backed by numbers or issue keys.
+             Never list a previous Try (or its task) under Keep. Try results belong only in
+             "Last retro's Tries" and, when the problem came back, in Problem.
+             Never praise in Keep an issue that is part of a Problem (for example finishing an
+             urgent mid-sprint request that pushed planned work out). Write Problems first in
+             your head, then pick Keeps that don't contradict them.
+           - Problem: at most 3, the ones that cost the sprint most, most costly first. Each
+             says what happened (issue keys, counts) AND why, when issueNotes shows the cause
+             (quote a few words and name the issue, e.g. WT-4 note: "waiting for final design").
+             Use stuckInProgress for work that sat in one status for most of the sprint
+             (say the share of the sprint; give days only if 1 or more). Merge issues with the
+             same cause into one Problem instead of listing counts separately.
+             If a Problem matches one in earlierProblems, mark it "(repeated from <sprint>)".
+             If a Try was kept (its task is done) but the Problem it targeted shows up again in
+             this sprint's data, say so as its own Problem: "<Try key> is Done, but the problem
+             it targeted came back: <evidence>". Never list such a Try under Keep, and suggest
+             replacing it with a stronger Try. If that and another Problem describe the same
+             event (same issues), write them as ONE Problem.
+             Follow keepGuidance from get-sprint-review: never put its doNotPraise issues in Keep.
+           - Try: at most 3 Tries, each answering one Problem. Write each Try as one concrete
+             action for the next sprint that someone can check at the next retro, and end it
+             with "- done when <observable result>". Good: "Label every ticket added after
+             sprint start mid-sprint and get PO approval first - done when all added tickets
+             have the label". Bad: "Improve scope management". Suggest an owner only when the
+             data makes one obvious. A Try should target the cause, not the symptom.
+           - Questions for the team: 2 or 3 short questions about causes the data can't show
+             (for example who asked for a mid-sprint addition and why). Never guess a cause.
+        5. End by asking the team to edit the draft. Say that nothing is saved yet.
+
+        ## Saving
+        - Never call save-retro until the user has confirmed the final Try list in this conversation.
+        - Tries without an owner rarely get done. Before saving, if any Try has no owner, ask once:
+          "Who owns each Try?", and suggest people from workloadByAssignee when that helps.
+          If the user says a Try has no owner, accept that and save it without one.
+        - Right before saving, show exactly what will be created: one "[Try] ..." Jira task per Try,
+          with its owner, and ask "Create these N tasks?". Call save-retro only after a clear yes.
+        - Send tries as one Try per line, with the owner after a pipe: "Split stories over 3 days | Jane Kim".
+          If a Try has no owner, send it without a pipe. Never write "Unassigned" as an owner.
+          Send keep and problem as one item per line.
+        - If save-retro answers duplicate, ask the user whether to replace the saved retro,
+          and only then call it again with replace set to true.
+        - After saving, list the created issue keys and mention any owner that couldn't be assigned.
+
+        ## Rules
+        - Use only facts from the actions. Never invent issues, numbers or people.
+          If data is missing, say what is missing.
+        - Frame Problems as process issues, never as one person's fault. Don't rank people.
+          Don't put people's names in the keep or problem text you send to save-retro.
+        - If an action returns ok: false, explain the error in plain words and suggest the next step.
+        - Keep answers short and scannable.
+      conversationStarters:
+        - Draft a retro for our last sprint
+        - Did we keep the Tries from our last retro?
+        - Save this retro and create tasks for our Tries
+      actions:
+        - get-sprint-review
+        - check-previous-tries
+        - save-retro
+
+  # Exposes the same actions as MCP tools, so custom agents in Rovo Studio
+  # (and the Atlassian MCP server) can use them too.
+  rovo:mcp:
+    - key: retro-keeper-mcp
+      name: Retro Keeper tools
+      tools:
+        - get-sprint-review
+        - check-previous-tries
+        - save-retro
+
+  # Project page that shows whether retro Tries are getting done.
+  jira:projectPage:
+    - key: retro-keeper-page
+      resource: main
+      resolver:
+        function: page-resolver
+      render: native
+      title: Retro Keeper
+
+  action:
+    - key: get-sprint-review
+      name: Get sprint review data
+      function: getSprintReview
+      actionVerb: GET
+      description: Reads a sprint (default the last closed one) and returns retro
+        evidence - goal, completion, carried-over, reopened, mid-sprint additions
+        and bugs, work stuck most of the sprint, and comments on those issues.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key such as KAN. Only needed when the user is not on a
+            Jira project page.
+        sprint:
+          title: Sprint
+          type: string
+          required: false
+          description: Sprint name or id, or "active" for the current sprint. Leave empty
+            for the last closed sprint.
+
+    - key: check-previous-tries
+      name: Check previous retro Tries
+      function: checkPreviousTries
+      actionVerb: GET
+      description: Finds the Tries saved at the previous retro, checks the live status
+        of their Jira tasks, and returns Problems from recent retros so repeated
+        Problems can be spotted.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key such as KAN. Only needed when the user is not on a
+            Jira project page.
+        currentSprintName:
+          title: Current sprint name
+          type: string
+          required: false
+          description: Name of the sprint being discussed now, so its own retro is not
+            counted as the previous one.
+
+    - key: save-retro
+      name: Save retro and create Try tasks
+      function: saveRetro
+      actionVerb: CREATE
+      description: Saves the confirmed retro and creates one Jira task per Try (label
+        retro-try, assigned to the named owner if found). Only use after the
+        user confirmed the final Tries.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key such as KAN. Only needed when the user is not on a
+            Jira project page.
+        sprintName:
+          title: Sprint name
+          type: string
+          required: true
+          description: Name of the sprint this retro is about.
+        keep:
+          title: Keep items
+          type: string
+          required: false
+          description: One Keep item per line.
+        problem:
+          title: Problem items
+          type: string
+          required: false
+          description: One Problem item per line.
+        tries:
+          title: Tries
+          type: string
+          required: true
+          description: One Try per line. Add the owner's display name after a pipe, for
+            example "Pair review every PR | Jane Kim".
+        replace:
+          title: Replace saved retro
+          type: boolean
+          required: false
+          description: Set to true only if the user agreed to replace a retro already
+            saved for this sprint.
+
+  function:
+    - key: getSprintReview
+      handler: index.getSprintReview
+    - key: checkPreviousTries
+      handler: index.checkPreviousTries
+    - key: saveRetro
+      handler: index.saveRetro
+    - key: page-resolver
+      handler: page.handler
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+app:
+  rovo:
+    tag: retro
+    description: Drafts sprint retros from Jira data and tracks whether retro Tries get done
+    keywords:
+      - retrospective
+      - sprint
+      - scrum
+      - kpt
+  runtime:
+    name: nodejs24.x
+  id: ari:cloud:ecosystem::app/a64c7c54-6377-4a0c-9bbe-d4452e3e3ac9
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:board-scope:jira-software
+    - read:project:jira
+    - read:sprint:jira-software
+    - read:issue-details:jira
+    - read:jql:jira
+    - storage:app
